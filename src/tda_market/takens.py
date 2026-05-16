@@ -165,8 +165,12 @@ class TakensEmbedding:
                 D[i, j] = d_ij
                 D[j, i] = d_ij
 
-        cloud_range = np.max(points) - np.min(points)
-        thresh = max(0.01, cloud_range * self.p_frac)
+        # Threshold based on distance matrix scale (not raw point values).
+        # Persistence is measured in distance space; using the point-value range
+        # systematically underestimates the threshold for 5D+ embeddings.
+        off_diag = D[np.triu_indices(n, k=1)]
+        D_max  = float(off_diag.max()) if len(off_diag) > 0 else 1.0
+        thresh = max(0.01, D_max * self.p_frac)
 
         diagrams = None
         if _RIPSER_AVAILABLE:
@@ -176,7 +180,13 @@ class TakensEmbedding:
 
                 d0      = diagrams[0]
                 fin0    = d0[np.isfinite(d0[:, 1])]
-                b0 = 1 + int(np.sum((fin0[:, 1] - fin0[:, 0]) > thresh))
+                # Count only components whose death time is above the 75th percentile
+                # of all finite death times — avoids counting noise components.
+                if len(fin0) > 0:
+                    death_thr = float(np.percentile(fin0[:, 1], 75))
+                    b0 = 1 + int(np.sum(fin0[:, 1] > death_thr))
+                else:
+                    b0 = 1
 
                 b1 = 0
                 if len(diagrams) > 1 and len(diagrams[1]) > 0:
